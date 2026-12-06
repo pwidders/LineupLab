@@ -339,11 +339,64 @@ def render_historical_scoring():
         st.download_button("Download Exclusions CSV", excluded.to_csv(index=False), "nfl_scoring_exclusions.csv", "text/csv", key="bt_scoring_exclusions_csv")
 
 
+def render_historical_strategy():
+    from nfl.auth import get_current_user_id
+    from nfl.historical_strategy import run_strategy, performance, player_diagnostics
+    from nfl.historical_scoring import FIELDS
+    st.markdown("### Historical Strategy Comparison")
+    st.caption("Actual logged payouts; not simulated ROI. Shared GPP / Double-Up rosters are Hybrid. Otherwise retain logged labels, including Unknown. Same-date roster grouping is a proxy for slate identity.")
+    user = get_current_user_id()
+    if st.button("Run Strategy Comparison", key="bt_run_strategy"):
+        st.session_state.pop("bt_strategy", None)
+        try:
+            with st.spinner("Reconciling historical entries and scoring samples..."):
+                st.session_state["bt_strategy"] = (user, run_strategy())
+        except Exception as exc:
+            st.error(f"Strategy comparison failed: {exc}")
+    result = st.session_state.get("bt_strategy")
+    if not result or not user or result[0] != user:
+        return
+    entries, players = result[1]
+    if entries.empty:
+        st.info("No contest history found.")
+        return
+    valid = entries[entries.financial_valid]
+    fees, wins = valid.fee.sum(), valid.winnings.sum()
+    cols = st.columns(4)
+    cols[0].metric("Financial entries", len(valid))
+    cols[1].metric("Fees", f"${fees:,.2f}")
+    cols[2].metric("Profit", f"${wins-fees:,.2f}" if len(valid) else "N/A")
+    cols[3].metric("ROI", f"{100*(wins-fees)/fees:.2f}%" if fees else "N/A")
+    st.caption(f"Excluded financial entries: {len(entries)-len(valid)}. Cash rate = entries with positive winnings / eligible entries.")
+    for title, groups in [("By strategy",["strategy"]),("By contest type",["contest_type"]),("Strategy × contest type",["strategy","contest_type"]),("Weekly strategy performance",["week_ending","strategy"])]:
+        st.markdown(f"#### {title}")
+        st.dataframe(performance(entries, groups), hide_index=True, width="stretch")
+    st.caption("Weeks end Monday; grouping uses recorded slate dates. Strategy selection and contest selection are confounded.")
+    st.download_button("Download Strategy Entries CSV", entries.to_csv(index=False), "nfl_strategy_entries.csv", "text/csv", key="bt_strategy_csv")
+    if not players.empty:
+        field = st.selectbox("Diagnostic projection field", FIELDS, key="bt_strategy_field")
+        cross, unique, exposure, conflicts = player_diagnostics(players, field)
+        st.warning("Projection timing unverified. Diagnostics cover selected, scored lineups only, not the full player pool.")
+        for title, data in [("Position × salary (lineup-weighted)",cross),("Unique player/team/date/position accuracy",unique),("Selected-lineup exposure by date",exposure.sort_values(["date","exposure_pct"],ascending=[False,False]))]:
+            st.markdown(f"#### {title}")
+            st.dataframe(data, hide_index=True, width="stretch")
+        st.caption(f"Excluded unique-player groups with missing or differing values: {len(conflicts)}. Exposure pools scored lineups by date, not slate; it is not DraftKings ownership.")
+        for label, data, filename in [("Position Salary",cross,"nfl_position_salary.csv"),("Unique Player Accuracy",unique,"nfl_unique_player_accuracy.csv"),("Exposure",exposure,"nfl_historical_exposure.csv"),("Player Conflicts",conflicts,"nfl_player_conflicts.csv")]:
+            st.download_button(
+                label=f"Download {label} CSV",
+                data=data.to_csv(index=False).encode("utf-8-sig"),
+                file_name=filename,
+                mime="text/csv",
+                key=f"bt_strategy_{filename}",
+                on_click="ignore",
+            )
+
+
 def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Projection & Scoring | v3.1.3"
+        "Historical Strategy Comparison | v3.1.4"
     )
 
     st.info(
@@ -360,6 +413,10 @@ def render_backtesting_lab():
     st.divider()
 
     render_historical_scoring()
+
+    st.divider()
+
+    render_historical_strategy()
 
     st.divider()
 
