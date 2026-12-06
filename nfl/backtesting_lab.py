@@ -424,11 +424,54 @@ def render_historical_replay():
         st.download_button(label=f"Download {label} CSV",data=data.to_csv(index=False).encode("utf-8-sig"),file_name=filename,mime="text/csv",key=f"bt_{filename}",on_click="ignore")
 
 
+def render_historical_ab():
+    from nfl.auth import get_current_user_id
+    from nfl.historical_ab import run_ab, FIELDS
+    st.markdown("### Algorithm A/B Testing Lab")
+    st.warning("Exploratory observed-roster screening. Historical dates have already informed our hypotheses; validation is not a pristine holdout. No verified pre-lock inputs or simulated ROI.")
+    user = get_current_user_id()
+    fields = st.multiselect("Objectives (first is control)", FIELDS, default=[FIELDS[0]], key="ab_fields")
+    size = st.number_input("Exact portfolio size", 1, 5, 2, key="ab_size")
+    te = st.multiselect("TE grid", [.75,.85,.95,1.], default=[.75,.85,.95,1.], key="ab_te")
+    wr = st.multiselect("WR grid", [.85,.90,.95,1.], default=[.85,.90,.95,1.], key="ab_wr")
+    rb = st.multiselect("Premium RB grid", [1.,1.05,1.10], default=[1.,1.05,1.10], key="ab_rb")
+    overlap = st.multiselect("Overlap grid", [4,5,6,7,9], default=[4,5,6,7], key="ab_overlap")
+    fraction = st.slider("Training fraction of dates", .3,.8,.6,.1,key="ab_fraction")
+    metric = st.selectbox("Training ranking metric", ["mean","best"], key="ab_metric")
+    settings = (tuple(fields),tuple(te),tuple(wr),tuple(rb),tuple(overlap),int(size),float(fraction),metric)
+    st.caption("All configurations use the same eligible contests. Exact portfolio size required. Incomplete training configurations cannot win. Date averages receive equal weight; only the training winner and control are evaluated on validation dates.")
+    if st.button("Run A/B Testing", key="ab_run", disabled=not(user and fields and te and wr and rb and overlap)):
+        st.session_state.pop("bt_ab",None)
+        try:
+            with st.spinner("Screening parameter combinations..."):
+                st.session_state["bt_ab"]=(user,settings,run_ab(fields=fields,tes=te,wrs=wr,rbs=rb,overlaps=overlap,size=int(size),train_fraction=fraction,metric=metric))
+        except Exception as exc:
+            st.error(f"A/B test failed: {exc}")
+    result=st.session_state.get("bt_ab")
+    if not user or not result or result[:2]!=(user,settings): return
+    board,detail,audit=result[2]
+    if board.empty:
+        st.info("Need at least two eligible historical dates.")
+    else:
+        st.dataframe(board,hide_index=True,width="stretch")
+        st.markdown("**Selected configuration and control — date-balanced results**")
+        daily=detail.groupby(["config_id","phase","date"]).agg(mean_delta=("mean_delta","mean"),best_delta=("best_delta","mean"),complete=("filled","all")).reset_index()
+        summary=daily.groupby(["config_id","phase"]).agg(dates=("date","size"),mean_delta=("mean_delta","mean"),best_delta=("best_delta","mean"),complete=("complete","all")).reset_index()
+        summary.loc[~summary.complete,["mean_delta","best_delta"]]=float("nan")
+        st.dataframe(summary,hide_index=True,width="stretch")
+        if summary.dates.min()<5: st.warning("Fewer than five dates in at least one split. Results are highly uncertain.")
+        if not summary.complete.all(): st.warning("Incomplete portfolio coverage: no comparable aggregate for that split.")
+    with st.expander("A/B exclusions"):
+        st.dataframe(audit,hide_index=True,width="stretch")
+    for label,data in [("leaderboard",board),("detail",detail),("exclusions",audit)]:
+        st.download_button(f"Download A/B {label} CSV",data.to_csv(index=False).encode("utf-8-sig"),file_name=f"nfl_ab_{label}.csv",mime="text/csv",key=f"ab_dl_{label}",on_click="ignore")
+
+
 def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Replay Sandbox | v3.1.5"
+        "Historical Replay Sandbox | v3.1.6"
     )
 
     st.info(
@@ -453,6 +496,10 @@ def render_backtesting_lab():
     st.divider()
 
     render_historical_replay()
+
+    st.divider()
+
+    render_historical_ab()
 
     st.divider()
 
