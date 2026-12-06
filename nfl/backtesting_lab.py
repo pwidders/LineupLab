@@ -295,11 +295,55 @@ def render_historical_quality():
     st.download_button("Download Reconciliation CSV", result.to_csv(index=False), "nfl_reconciliation.csv", "text/csv", key="bt_download_reconciliation")
 
 
+def render_historical_scoring():
+    from nfl.historical_scoring import run_scoring, summarize, FIELDS
+    from nfl.auth import get_current_user_id
+    st.markdown("### Historical Projection & Scoring")
+    st.warning("Exploratory audit only: saved projection timing is unverified. Selected rosters are not the full player pool.")
+    user = get_current_user_id()
+    if st.button("Run Historical Scoring", key="bt_run_scoring"):
+        st.session_state.pop("bt_scoring", None)
+        try:
+            with st.spinner("Auditing saved projections..."):
+                st.session_state["bt_scoring"] = (user, run_scoring())
+        except Exception as exc:
+            st.error(f"Scoring failed: {exc}")
+    result = st.session_state.get("bt_scoring")
+    if not result or not user or result[0] != user:
+        return
+    players, lineups, excluded = result[1]
+    cols = st.columns(3)
+    cols[0].metric("Unique date/roster samples", len(lineups))
+    cols[1].metric("Included contest entries", int(lineups["entries"].sum()) if not lineups.empty else 0)
+    cols[2].metric("Excluded entries", len(excluded))
+    if not players.empty:
+        field = st.selectbox("Projection field", FIELDS, key="bt_scoring_field")
+        st.caption("Positive bias = overprojection. MAE = average absolute error. Player observations are lineup-weighted; repeated players across distinct lineups remain represented.")
+        st.markdown("#### Position accuracy")
+        st.dataframe(summarize(players, field, "position"), hide_index=True, width="stretch")
+        st.markdown("#### Lineup accuracy")
+        st.dataframe(summarize(lineups, field), hide_index=True, width="stretch")
+        st.markdown("#### Salary bands")
+        bands = players.copy()
+        bands["salary_band"] = pd.cut(bands.salary, [0,3999,5999,7999,100000], labels=["Under $4k","$4k–$5,999","$6k–$7,999","$8k+"])
+        st.dataframe(summarize(bands, field, "salary_band"), hide_index=True, width="stretch")
+        st.markdown("#### Projection field comparison — common complete lineup sample")
+        common = lineups.dropna(subset=list(FIELDS))
+        tables = [summarize(common, k).assign(projection=k) for k in FIELDS] if not common.empty else []
+        if tables:
+            st.dataframe(pd.concat(tables, ignore_index=True).drop(columns="group"), hide_index=True, width="stretch")
+        st.download_button("Download Player Scoring CSV", players.to_csv(index=False), "nfl_historical_player_scoring.csv", "text/csv", key="bt_player_scoring_csv")
+        st.download_button("Download Lineup Scoring CSV", lineups.to_csv(index=False), "nfl_historical_lineup_scoring.csv", "text/csv", key="bt_lineup_scoring_csv")
+    with st.expander("Excluded entries"):
+        st.dataframe(excluded, hide_index=True, width="stretch")
+        st.download_button("Download Exclusions CSV", excluded.to_csv(index=False), "nfl_scoring_exclusions.csv", "text/csv", key="bt_scoring_exclusions_csv")
+
+
 def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Lineup Reconciliation | v3.1.2"
+        "Historical Projection & Scoring | v3.1.3"
     )
 
     st.info(
@@ -312,6 +356,10 @@ def render_backtesting_lab():
     # ---------------------------------
 
     render_historical_quality()
+
+    st.divider()
+
+    render_historical_scoring()
 
     st.divider()
 
