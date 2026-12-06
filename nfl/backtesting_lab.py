@@ -382,21 +382,53 @@ def render_historical_strategy():
             st.dataframe(data, hide_index=True, width="stretch")
         st.caption(f"Excluded unique-player groups with missing or differing values: {len(conflicts)}. Exposure pools scored lineups by date, not slate; it is not DraftKings ownership.")
         for label, data, filename in [("Position Salary",cross,"nfl_position_salary.csv"),("Unique Player Accuracy",unique,"nfl_unique_player_accuracy.csv"),("Exposure",exposure,"nfl_historical_exposure.csv"),("Player Conflicts",conflicts,"nfl_player_conflicts.csv")]:
-            st.download_button(
-                label=f"Download {label} CSV",
-                data=data.to_csv(index=False).encode("utf-8-sig"),
-                file_name=filename,
-                mime="text/csv",
-                key=f"bt_strategy_{filename}",
-                on_click="ignore",
-            )
+            st.download_button(label=f"Download {label} CSV", data=data.to_csv(index=False).encode("utf-8-sig"), file_name=filename, mime="text/csv", key=f"bt_strategy_{filename}", on_click="ignore")
+
+
+def render_historical_replay():
+    from nfl.auth import get_current_user_id
+    from nfl.historical_replay import run_replay
+    from nfl.historical_scoring import FIELDS
+    st.markdown("### Historical Optimizer Replay — observed roster sandbox")
+    st.warning("Exploratory only: ranks previously entered, scored rosters within the same contest. No new rosters, full salary pool, verified pre-lock inputs, or simulated payouts. Control is a projection ranking, not a reproduction of the live optimizer.")
+    user = get_current_user_id()
+    field = st.selectbox("Replay objective", FIELDS, key="bt_replay_field")
+    size = st.number_input("Portfolio size (up to available candidates)", 1, 5, 1, key="bt_replay_size")
+    c1,c2,c3 = st.columns(3)
+    te = c1.number_input("TE multiplier", .50, 1.50, .85, .05, key="bt_replay_te")
+    wr = c2.number_input("WR multiplier", .50, 1.50, .90, .05, key="bt_replay_wr")
+    rb = c3.number_input("Premium RB multiplier", .50, 1.50, 1.05, .05, key="bt_replay_rb")
+    overlap = st.number_input("Maximum shared players (exposure scenarios)", 0, 8, 6, key="bt_replay_overlap")
+    settings = (field,int(size),float(te),float(wr),float(rb),int(overlap))
+    if st.button("Run Historical Replay", key="bt_run_replay"):
+        st.session_state.pop("bt_replay", None)
+        try:
+            with st.spinner("Ranking observed historical rosters..."):
+                st.session_state["bt_replay"] = (user, settings, run_replay(field=field,portfolio_size=int(size),te_factor=te,wr_factor=wr,rb_factor=rb,max_overlap=int(overlap)))
+        except Exception as exc:
+            st.error(f"Replay failed: {exc}")
+    result = st.session_state.get("bt_replay")
+    if not user or not result or result[0]!=user or result[1]!=settings:
+        return
+    detail, summary, audit = result[2]
+    st.caption("Fixed experimental multipliers, not fitted estimates. Equal portfolio sizes within each contest; contests that cannot fill all scenarios are excluded. Exposure protection has no effect with one lineup. Repeated contests on the same slate are not independent tests.")
+    if summary.empty:
+        st.info("No comparable contests for these settings.")
+    else:
+        st.dataframe(summary, hide_index=True, width="stretch")
+        st.caption("Mean delta = scenario mean actual points minus control, equally weighted by contest. Selecting every available roster cannot change mean actual points.")
+        st.dataframe(detail, hide_index=True, width="stretch")
+    with st.expander("Replay exclusions"):
+        st.dataframe(audit, hide_index=True, width="stretch")
+    for label,data,filename in [("Replay Summary",summary,"nfl_replay_summary.csv"),("Replay Selections",detail,"nfl_replay_selections.csv"),("Replay Exclusions",audit,"nfl_replay_exclusions.csv")]:
+        st.download_button(label=f"Download {label} CSV",data=data.to_csv(index=False).encode("utf-8-sig"),file_name=filename,mime="text/csv",key=f"bt_{filename}",on_click="ignore")
 
 
 def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Strategy Comparison | v3.1.4"
+        "Historical Replay Sandbox | v3.1.5"
     )
 
     st.info(
@@ -417,6 +449,10 @@ def render_backtesting_lab():
     st.divider()
 
     render_historical_strategy()
+
+    st.divider()
+
+    render_historical_replay()
 
     st.divider()
 
