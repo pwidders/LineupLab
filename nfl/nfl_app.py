@@ -20,6 +20,7 @@ from nfl.data_loader import (
 from nfl.salary_store import (
     load_latest_salary_file,
     save_latest_salary_file,
+    archive_salary_file,
 )
 
 from nfl.nflverse_loader import (
@@ -59,6 +60,7 @@ from nfl.game_environment import (
 from nfl.optimizer import optimize_lineup, optimize_portfolio
 from nfl.contest_review import render_nfl_contest_review
 from nfl.performance_center import render_nfl_performance_center
+from nfl.backtesting_lab import render_backtesting_lab
 from nfl.auth import (
     render_auth_gate,
     render_account_controls,
@@ -335,13 +337,14 @@ render_account_controls()
 # Workflow Navigation
 # -----------------------------
 
-tab_slate, tab_projections, tab_build, tab_results, tab_performance = st.tabs(
+tab_slate, tab_projections, tab_build, tab_results, tab_performance, tab_backtesting = st.tabs(
     [
         "🏈 Slate",
         "🎯 Projections",
         "🧪 Build Lineups",
         "🏁 Results",
         "📊 Performance",
+        "🔬 Backtesting",
     ]
 )
 
@@ -369,6 +372,66 @@ with tab_slate:
             st.caption("☁️ DraftKings salary sheet saved for cross-device use.")
         except Exception as exc:
             st.warning(f"Could not save salary sheet to cloud: {exc}")
+
+    
+    # Historical salary archive
+    if uploaded_file is not None:
+        with st.expander("📦 Historical Salary Archive"):
+            archive_cols = st.columns(3)
+
+            with archive_cols[0]:
+                archive_season = st.number_input(
+                    "NFL Season",
+                    min_value=2020,
+                    max_value=2100,
+                    value=2026,
+                    step=1,
+                    key="archive_salary_season",
+                )
+
+            with archive_cols[1]:
+                archive_week = st.number_input(
+                    "NFL Week",
+                    min_value=1,
+                    max_value=18,
+                    value=13,
+                    step=1,
+                    key="archive_salary_week",
+                )
+
+            with archive_cols[2]:
+                archive_slate = st.selectbox(
+                    "Slate Type",
+                    [
+                        "Main",
+                        "Afternoon",
+                        "Early",
+                        "Thursday",
+                        "Sunday Night",
+                        "Monday Night",
+                        "Other",
+                    ],
+                    key="archive_salary_slate",
+                )
+
+            if st.button(
+                "Archive Salary Sheet",
+                key="archive_nfl_salary_button",
+            ):
+                try:
+                    archive_path = archive_salary_file(
+                        file_bytes=uploaded_file.getvalue(),
+                        season=archive_season,
+                        week=archive_week,
+                        slate_type=archive_slate,
+                    )
+
+                    st.success("Salary sheet archived successfully.")
+                    st.code(archive_path)
+
+                except Exception as exc:
+                    st.error(f"Archive failed: {exc}")
+
 
     # If this browser/session has no upload, restore the latest cloud-saved file.
     if uploaded_file is None and "active_nfl_salary_bytes" not in st.session_state:
@@ -2148,3 +2211,6 @@ with tab_performance:
     render_nfl_performance_center()
 
     st.divider()
+
+with tab_backtesting:
+    render_backtesting_lab()

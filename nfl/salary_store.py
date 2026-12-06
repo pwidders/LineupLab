@@ -1,9 +1,13 @@
+import hashlib
+import re
+from datetime import datetime, timezone
 import streamlit as st
 from supabase import create_client
 
 BUCKET = "projections"
 LATEST_FILE = "latest_nfl_dk_salaries.csv"
 LATEST_NAME_FILE = "latest_nfl_dk_salaries_name.txt"
+ARCHIVE_PREFIX = "nfl_salary_archive"
 
 
 def get_supabase_client():
@@ -68,3 +72,72 @@ def load_latest_salary_file():
         pass
 
     return file_bytes, filename
+
+
+def archive_salary_file(
+    file_bytes,
+    season,
+    week,
+    slate_type="Main",
+):
+    """Permanently archive a historical DK salary file."""
+
+    season = int(season)
+    week = int(week)
+
+    if not 1 <= week <= 18:
+        raise ValueError("Invalid regular-season week.")
+
+    if not file_bytes:
+        raise ValueError("Salary file is empty.")
+
+    slate_slug = re.sub(
+        r"[^a-z0-9_-]+",
+        "_",
+        str(slate_type).strip().lower(),
+    ).strip("_")
+
+    if not slate_slug:
+        raise ValueError("Slate type is required.")
+
+    file_hash = hashlib.sha256(
+        file_bytes
+    ).hexdigest()[:16]
+
+    timestamp = datetime.now(
+        timezone.utc
+    ).strftime("%Y%m%dT%H%M%S%fZ")
+
+    archive_path = (
+        f"{ARCHIVE_PREFIX}/{season}/"
+        f"week_{week:02d}/{slate_slug}/"
+        f"{timestamp}_{file_hash}.csv"
+    )
+
+    supabase = get_supabase_client()
+
+    supabase.storage.from_(BUCKET).upload(
+        path=archive_path,
+        file=file_bytes,
+        file_options={
+            "content-type": "text/csv",
+            "upsert": "false",
+        },
+    )
+
+    return archive_path
+
+
+def load_archived_salary_file(archive_path):
+    """Retrieve a previously archived salary file."""
+
+    if not archive_path.startswith(
+        f"{ARCHIVE_PREFIX}/"
+    ):
+        raise ValueError("Invalid archive path.")
+
+    supabase = get_supabase_client()
+
+    return supabase.storage.from_(BUCKET).download(
+        archive_path
+    )
