@@ -266,11 +266,40 @@ def render_contest_library():
             f"Contest library error: {exc}"
         )
 
+def render_historical_quality():
+    from nfl.historical_lineup_matcher import run_reconciliation
+
+    st.markdown("### Historical Data Quality")
+    st.caption("Read-only reconciliation of your signed-in account. No pregame timestamps are assumed.")
+    recover = st.checkbox("Recover missing rosters from archived contests", value=True, key="bt_recover_rosters")
+    if st.button("Run Historical Reconciliation", key="bt_run_reconciliation"):
+        st.session_state.pop("bt_reconciliation", None)
+        try:
+            with st.spinner("Checking historical lineups and archived entries..."):
+                st.session_state["bt_reconciliation"] = run_reconciliation(recover)
+        except Exception as exc:
+            st.error(f"Reconciliation failed: {exc}")
+    result = st.session_state.get("bt_reconciliation")
+    if result is None:
+        return
+    if result.empty:
+        st.info("No contest history found for this account.")
+        return
+    counts = result["match"].value_counts()
+    cols = st.columns(4)
+    for col, label in zip(cols, ["Exact", "Equivalent", "Secondary", "Unmatched"]):
+        col.metric(label, int(counts.get(label, 0)))
+    st.caption(f"Total entries: {len(result)} | Conflicts or mismatches: {int(counts.get('Roster conflict', 0) + counts.get('Actual roster mismatch', 0))} | Archived rosters recovered: {int(result['actual_source'].eq('Archived entry').sum())}")
+    st.warning("Roster matches are candidates only. Pregame projection timing is not verified; do not use these records as validated backtest inputs yet.")
+    st.dataframe(result, hide_index=True, width="stretch")
+    st.download_button("Download Reconciliation CSV", result.to_csv(index=False), "nfl_reconciliation.csv", "text/csv", key="bt_download_reconciliation")
+
+
 def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Data Foundation | v3.1.0"
+        "Historical Lineup Reconciliation | v3.1.2"
     )
 
     st.info(
@@ -281,6 +310,10 @@ def render_backtesting_lab():
     # ---------------------------------
     # Historical Salary Importer
     # ---------------------------------
+
+    render_historical_quality()
+
+    st.divider()
 
     render_contest_archive()
 
