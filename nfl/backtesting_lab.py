@@ -471,7 +471,7 @@ def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Replay Sandbox | v3.2.0"
+        "Historical Replay Sandbox | v3.2.1"
     )
 
     st.info(

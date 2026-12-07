@@ -42,13 +42,13 @@ def prepare_pool(pool, approved_qbs):
     return eligible, df
 
 
-def generate(pool, approved_qbs, size, overlap, min_salary, stack, dst_rb, optimizer=None):
+def generate(pool, approved_qbs, size, overlap, min_salary, stack, dst_rb, optimizer=None, prepared=None, strategy="Hybrid"):
     if optimizer is None:
         from nfl.optimizer import optimize_lineup as optimizer
-    eligible, audit = prepare_pool(pool, approved_qbs)
+    eligible, audit = prepare_pool(pool, approved_qbs) if prepared is None else prepared
     lineups = []
     for _ in range(size):
-        lineup = optimizer(eligible, strategy='Hybrid', min_salary=min_salary, require_qb_stack=stack, require_dst_rb=dst_rb, previous_lineups=lineups, max_overlap=overlap, te_flex_penalty=0)
+        lineup = optimizer(eligible, strategy=strategy, min_salary=min_salary, require_qb_stack=stack, require_dst_rb=dst_rb, previous_lineups=lineups, max_overlap=overlap, te_flex_penalty=0)
         if lineup is None:
             break
         if len(lineup)!=9 or lineup.dk_id.nunique()!=9 or not min_salary<=lineup.salary.sum()<=50000:
@@ -105,11 +105,30 @@ def render_pool_replay(pool, path):
     floor=st.number_input('Minimum salary',0,50000,49000,step=100,key='pool_floor')
     stack=st.checkbox('Require QB stack',value=True,key='pool_stack')
     dst_rb=st.checkbox('Require RB/DST correlation',value=False,key='pool_dst_rb')
-    config=(path,tuple(sorted(approved)),size,overlap,floor,stack,dst_rb)
+    mode=st.selectbox('Projection source',['Archived DK averages','Reconstructed LL (neutral environment)','DK averages — matched reconstruction pool'],key='pool_mode')
+    strategy=st.selectbox('Optimizer strategy',['Hybrid','Cash','GPP'],key='pool_strategy')
+    config=(path,tuple(sorted(approved)),size,overlap,floor,stack,dst_rb,mode,strategy)
     if st.button('Generate historical lineups',disabled=not approved,key='pool_generate'):
         st.session_state.pop('pool_replay_result',None)
         try:
-            lineups,audit=generate(pool,approved,size,overlap,floor,stack,dst_rb)
+            prepared=None
+            if mode!='Archived DK averages':
+                from nfl.historical_projection import reconstruct, load_stats
+                match=re.search(r'/([0-9]{4})/week_([0-9]+)/',path)
+                if not match: raise ValueError('Cannot determine season/week from archive path.')
+                season,week=map(int,match.groups())
+                if week<2: raise ValueError('Week 1 reconstruction not supported yet.')
+                base,audit=prepare_pool(pool,approved)
+                with st.spinner('Loading historical weekly stats and applying cutoff...'):
+                    p,d=load_stats(season)
+                    reconstructed,diagnostics,meta=reconstruct(base,season,week,p,d)
+                if strategy=='Cash': reconstructed=reconstructed[reconstructed.cash_eligible].copy()
+                keep=set(reconstructed.dk_id)
+                audit.loc[audit.reason.eq('Eligible') & ~audit.dk_id.isin(keep),'reason']='Excluded from matched reconstruction pool'
+                chosen=reconstructed if mode.startswith('Reconstructed') else base[base.dk_id.isin(keep)].copy()
+                prepared=(chosen,audit)
+                st.session_state['pool_reconstruction']=(config,diagnostics,meta)
+            lineups,audit=generate(pool,approved,size,overlap,floor,stack,dst_rb,prepared=prepared,strategy=strategy)
             st.session_state['pool_replay_result']=(config,lineups,audit)
         except Exception as exc: st.error(str(exc))
     saved=st.session_state.get('pool_replay_result')
@@ -122,6 +141,11 @@ def render_pool_replay(pool, path):
         st.download_button(label,df.to_csv(index=False).encode('utf-8-sig'),filename,'text/csv',key=filename,on_click='ignore')
     download('Download generated lineups',lineups,'nfl_pool_lineups.csv')
     download('Download pool audit',audit,'nfl_pool_audit.csv')
+    reconstruction=st.session_state.get('pool_reconstruction')
+    if reconstruction and reconstruction[0]==config:
+        st.write(reconstruction[2])
+        st.caption('Reconstruction uses prior regular-season weeks only; neutral odds, no production role priors. Matched control uses the same eligible IDs.')
+        download('Download reconstruction audit',reconstruction[1],'nfl_pool_reconstruction.csv')
     st.markdown('#### Score against finalized contest (optional)')
     contest=st.selectbox('Same-slate contest ID',['']+[x.removesuffix('.csv') for x in list_archived_contests()],key='pool_contest')
     confirmed=st.checkbox('I verified this contest uses the exact same slate and player pool',key='pool_confirm_'+path+'_'+contest)
