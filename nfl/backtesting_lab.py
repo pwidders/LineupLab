@@ -471,7 +471,7 @@ def render_backtesting_lab():
 
     st.subheader("🔬 Backtesting Lab")
     st.caption(
-        "Historical Replay Sandbox | v3.1.6"
+        "Historical Replay Sandbox | v3.2.0"
     )
 
     st.info(
@@ -726,6 +726,10 @@ def render_backtesting_lab():
                 mime="text/csv",
                 key="bt_download_archive",
             )
+
+            st.divider()
+            from nfl.historical_pool_replay import render_pool_replay
+            render_pool_replay(players, archive_path)
 
     except Exception as exc:
         st.error(
