@@ -51,7 +51,10 @@ def reconstruct(eligible, season, week, player_stats, team_stats):
     fields=['ll_projection','cash_projection','gpp_projection','cash_score','gpp_score']
     ok=np.isfinite(valid[fields]).all(axis=1)&valid.ll_projection.gt(0)
     df.loc[df.dk_id.isin(valid.loc[~ok,'dk_id']),'reconstruction_reason']='Invalid reconstructed projection'
-    return valid.loc[ok].copy(),df,{'player_rows':len(p),'team_rows':len(d),'latest_player_week':int(p.loc[p.season.eq(season),'week'].max())}
+    final=valid.loc[ok].copy()
+    report_fields=fields+['hybrid_projection']
+    df=df.merge(final[['dk_id']+report_fields].rename(columns={c:'reconstructed_'+c for c in report_fields}),on='dk_id',how='left',validate='one_to_one')
+    return final,df,{'player_rows':len(p),'team_rows':len(d),'latest_player_week':int(p.loc[p.season.eq(season),'week'].max())}
 
 
 def load_stats(season):
