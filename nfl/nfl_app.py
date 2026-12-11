@@ -61,6 +61,7 @@ from nfl.optimizer import optimize_lineup, optimize_portfolio
 from nfl.contest_review import render_nfl_contest_review
 from nfl.performance_center import render_nfl_performance_center
 from nfl.backtesting_lab import render_backtesting_lab
+from nfl.forward_testing import render_forward_testing
 from nfl.auth import (
     render_auth_gate,
     render_account_controls,
@@ -2213,4 +2214,16 @@ with tab_performance:
     st.divider()
 
 with tab_backtesting:
+    render_forward_testing(
+        optimizer_players, uploaded_file.getvalue(),
+        settings=dict(strategy=portfolio_strategy, min_salary=int(portfolio_min_salary),
+                      max_overlap=int(portfolio_max_overlap), max_qb_exposure=int(portfolio_max_qb_exposure),
+                      require_qb_stack=portfolio_qb_stack, qb_stack_size=int(portfolio_qb_stack_size),
+                      require_dst_rb=portfolio_dst_rb, diversify_qb_stacks=portfolio_diversify_qb_stacks,
+                      min_stack_partner_gpp_score=float(portfolio_min_stack_partner_gpp_score)),
+        metadata=dict(odds_source=odds_source, odds_refreshed_at=str(odds_refreshed_at),
+                      excluded_ids=sorted(excluded_player_ids), qb_overrides=qb_overrides,
+                      cash_role_approvals=approved),
+    )
+    st.divider()
     render_backtesting_lab()
