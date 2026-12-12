@@ -5,7 +5,6 @@ import pandas as pd
 import streamlit as st
 
 from nfl.final_lineup_store import (
-    find_nfl_final_lineup_by_id,
     list_nfl_final_lineups,
     nfl_lineup_id_from_names,
 )
@@ -58,6 +57,19 @@ def parse_nfl_lineup_players(lineup_text):
         for match in pattern.finditer(text)
         if match.group(2).strip()
     ]
+
+
+def roster_matches(names, record):
+    def norm(name):
+        return " ".join(str(name or "").lower().split())
+    saved = record.get("lineup_data") or []
+    if not isinstance(saved, list) or len(saved) != 9 or len(names) != 9:
+        return False
+    if not all(isinstance(row, dict) for row in saved):
+        return False
+    left = sorted(norm(name) for name in names)
+    right = sorted(norm(row.get("player")) for row in saved)
+    return len(set(left)) == 9 and all(left) and left == right
 
 
 def _infer_contest_type(field_size):
@@ -371,20 +383,16 @@ def render_nfl_contest_review():
             )
 
             matched_final = None
-
-            if lineup_id:
+            match_candidates = []
+            contest_slate = st.selectbox(
+                "Contest Slate Name", ["Main", "Afternoon", "Primetime", "Showdown", "Other"],
+                key=f"contest_slate_{file_index}_{file.name}_{selected_entry}")
+            if len(lineup_players) == 9:
                 try:
-                    matched_final = (
-                        find_nfl_final_lineup_by_id(
-                            lineup_id=lineup_id,
-                            slate_date=slate_date.isoformat(),
-                        )
-                    )
+                    candidates = list_nfl_final_lineups(slate_date.isoformat(), contest_slate)
+                    match_candidates = [row for row in candidates if roster_matches(lineup_players, row)]
                 except Exception as exc:
-                    st.warning(
-                        "Could not check NFL Final Lineup "
-                        f"matching: {exc}"
-                    )
+                    st.warning(f"Could not check saved lineups: {exc}")
 
             inferred_contest_type = _infer_contest_type(field_size)
             contest_type_options = [
@@ -517,55 +525,22 @@ def render_nfl_contest_review():
                 f"NFL Lineup ID: {lineup_id or 'Unavailable'}"
             )
 
-            if not matched_final and len(lineup_players) == 9:
-                try:
-                    manual_candidates = list_nfl_final_lineups(
-                        slate_date=slate_date.isoformat(),
-                        slate_name="Main",
-                    )
-                except Exception as exc:
-                    manual_candidates = []
-                    st.warning(
-                        f"Could not load saved NFL Final Lineups: {exc}"
-                    )
-
-                if manual_candidates:
-                    candidate_labels = ["Do not match manually"] + [
-                        (
-                            f"{row.get('lineup_slot', 'Unknown')} — "
-                            f"{row.get('strategy', 'Unknown')} — "
-                            f"{float(row.get('projected_score') or 0):.2f} proj"
-                        )
-                        for row in manual_candidates
-                    ]
-
-                    manual_choice = st.selectbox(
-                        "Manual Final Lineup Match",
-                        options=candidate_labels,
-                        key=(
-                            f"nfl_manual_match_{file_index}_"
-                            f"{file.name}_{selected_entry}"
-                        ),
-                        help=(
-                            "Use this when the DraftKings roster is one of "
-                            "your saved final lineups but the generated IDs "
-                            "do not match."
-                        ),
-                    )
-
-                    if manual_choice != "Do not match manually":
-                        chosen_index = (
-                            candidate_labels.index(manual_choice) - 1
-                        )
-                        matched_final = manual_candidates[chosen_index]
-                        lineup_id = str(
-                            matched_final.get("lineup_id") or lineup_id
-                        )
-                        st.success(
-                            "Manual match selected: "
-                            f"{matched_final.get('lineup_slot', 'Unknown')} — "
-                            f"{matched_final.get('strategy', 'Unknown')}"
-                        )
+            if len(match_candidates) == 1:
+                matched_final = match_candidates[0]
+            elif len(match_candidates) > 1:
+                st.warning("Multiple saved snapshots match this roster. Select the actual source; contest type alone does not determine strategy.")
+                by_id = {str(row["id"]): row for row in match_candidates}
+                def match_label(record_id):
+                    if not record_id:
+                        return "Choose saved lineup (required)"
+                    row = by_id[record_id]
+                    return f"{row.get('lineup_slot')} — {row.get('strategy')} — {row.get('projected_score')} proj — {record_id[:8]}"
+                choice = st.selectbox("Exact Final Lineup Match", [""] + list(by_id),
+                    format_func=match_label,
+                    key=f"exact_match_{file_index}_{file.name}_{selected_entry}_{contest_slate}_{slate_date}_{lineup_id}")
+                matched_final = by_id.get(choice)
+            if matched_final:
+                lineup_id = str(matched_final.get("lineup_id") or lineup_id)
 
             if matched_final:
                 st.success(
@@ -757,6 +732,7 @@ def render_nfl_contest_review():
                         "Points": points,
                         "Rank Percentile": rank_percentile,
                         "Lineup ID": lineup_id,
+                        "Final Lineup Record ID": matched_final.get("id") if matched_final else None,
                         "Lineup": lineup_text,
                         "Lineup Slot": (
                             matched_final.get(
@@ -822,6 +798,7 @@ def render_nfl_contest_review():
             save_ready = (
                 len(lineup_players) == 9
                 and bool(lineup_id)
+                and (len(match_candidates) <= 1 or matched_final is not None)
             )
 
             if st.button(
@@ -829,7 +806,7 @@ def render_nfl_contest_review():
                 disabled=not save_ready,
                 key=f"nfl_contest_save_{file_index}_{file.name}",
                 help=None if save_ready else (
-                    "Saving requires all 9 NFL roster spots to parse."
+                    "Saving requires all 9 roster spots and resolution of ambiguous matches."
                 ),
             ):
                 try:

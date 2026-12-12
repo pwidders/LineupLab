@@ -44,6 +44,7 @@ def _row_to_record(row: pd.Series) -> dict:
         "Points": "points",
         "Rank Percentile": "rank_percentile",
         "Lineup ID": "lineup_id",
+        "Final Lineup Record ID": "final_lineup_record_id",
         "Lineup": "lineup",
         "Lineup Slot": "lineup_slot",
         "Strategy": "strategy",
@@ -91,7 +92,7 @@ def save_nfl_contest_history(
         if entry_id:
             duplicate_query = (
                 client.table(TABLE_NAME)
-                .select("id")
+                .select("id,final_lineup_record_id")
                 .eq("user_id", user_id)
                 .eq("entry_id", entry_id)
                 .limit(1)
@@ -100,7 +101,7 @@ def save_nfl_contest_history(
         else:
             duplicate_query = (
                 client.table(TABLE_NAME)
-                .select("id")
+                .select("id,final_lineup_record_id")
                 .eq("user_id", user_id)
                 .eq("slate_date", record["slate_date"])
                 .eq("source_file", record["source_file"])
@@ -111,7 +112,10 @@ def save_nfl_contest_history(
             )
 
         if duplicate_query.data:
-            existing_id = duplicate_query.data[0]["id"]
+            existing = duplicate_query.data[0]
+            if existing.get("final_lineup_record_id") and not record.get("final_lineup_record_id"):
+                raise ValueError("Existing result has a linked lineup. Select that lineup before updating the result.")
+            existing_id = existing["id"]
 
             (
                 client.table(TABLE_NAME)

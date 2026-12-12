@@ -135,17 +135,19 @@ def save_nfl_final_lineup(
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    response = (
-        supabase.table(TABLE_NAME)
-        .upsert(
-            payload,
-            on_conflict=(
-                "user_id,slate_date,"
-                "slate_name,lineup_slot"
-            ),
-        )
-        .execute()
-    )
+    # Preserve the original saved snapshot. The existing unique slot constraint
+    # also protects against simultaneous inserts from different devices.
+    existing = (supabase.table(TABLE_NAME).select("*")
+                .eq("user_id", user_id).eq("slate_date", str(slate_date))
+                .eq("slate_name", slate_name).eq("lineup_slot", lineup_slot)
+                .limit(1).execute().data or [])
+    if existing:
+        old = existing[0]
+        if all(old.get(k) == payload[k] for k in
+               ("strategy", "lineup_id", "lineup_data", "salary", "projected_score", "optimizer_score")):
+            return old
+        raise ValueError("This slot already contains a different saved snapshot. Choose an unused slot to preserve both records.")
+    response = supabase.table(TABLE_NAME).insert(payload).execute()
 
     if not response.data:
         raise RuntimeError(
@@ -260,3 +262,9 @@ def find_nfl_final_lineup_by_id(
 
 
 
+
+
+def strategy_slots(strategy):
+    if strategy not in ("Cash", "Hybrid", "GPP"):
+        raise ValueError("Select a recognized lineup strategy.")
+    return [f"{strategy} {i}" for i in range(1, 6)]

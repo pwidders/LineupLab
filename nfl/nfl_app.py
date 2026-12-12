@@ -70,6 +70,7 @@ from nfl.auth import (
 from nfl.final_lineup_store import (
     save_nfl_final_lineup,
     list_nfl_final_lineups,
+    strategy_slots,
 )
 
 from nfl.player_exclusion_store import (
@@ -1304,25 +1305,8 @@ with tab_build:
         with save_col3:
             build_final_slot = st.selectbox(
                 "Final Lineup Slot",
-                [
-                    "Lineup 1",
-                    "Lineup 2",
-                    "Lineup 3",
-                    "Lineup 4",
-                    "Lineup 5",
-                    "Cash",
-                    "Cash 1",
-                    "Cash 2",
-                    "Cash 3",
-                    "Cash 4",
-                    "Cash 5",
-                    "GPP 1",
-                    "GPP 2",
-                    "GPP 3",
-                    "GPP 4",
-                    "GPP 5",
-                ],
-                key="build_final_slot",
+                options=strategy_slots(single_strategy),
+                key=f"build_final_slot_{single_strategy}",
             )
 
         if st.button(
@@ -1728,26 +1712,9 @@ with tab_build:
             with save_p3:
                 portfolio_final_slot = st.selectbox(
                     "Final Lineup Slot",
-                    [
-                        "Lineup 1",
-                        "Lineup 2",
-                        "Lineup 3",
-                        "Lineup 4",
-                        "Lineup 5",
-                        "Cash",
-                        "Cash 1",
-                        "Cash 2",
-                        "Cash 3",
-                        "Cash 4",
-                        "Cash 5",
-                        "GPP 1",
-                        "GPP 2",
-                        "GPP 3",
-                        "GPP 4",
-                        "GPP 5",
-                    ],
+                    options=strategy_slots(saved_portfolio_strategy),
                     index=min(lineup_number - 1, 4),
-                    key=f"portfolio_final_slot_{lineup_number}",
+                    key=f"portfolio_final_slot_{saved_portfolio_strategy}_{lineup_number}",
                 )
 
             if st.button(
@@ -2051,28 +2018,11 @@ with tab_results:
 
         final_slot = st.selectbox(
             "Final Lineup Slot",
-            options=[
-                "Lineup 1",
-                "Lineup 2",
-                "Lineup 3",
-                "Lineup 4",
-                "Lineup 5",
-                "Cash",
-                "Cash 1",
-                "Cash 2",
-                "Cash 3",
-                "Cash 4",
-                "Cash 5",
-                "GPP 1",
-                "GPP 2",
-                "GPP 3",
-                "GPP 4",
-                "GPP 5",
-            ],
-            key="nfl_final_slot",
+            options=strategy_slots(final_strategy),
+            key=f"nfl_final_slot_{final_strategy}",
             help=(
                 "Each slot can hold one official lineup for the selected slate. "
-                "Saving the same slot again overwrites that slot only."
+                "Existing snapshots are protected. Choose an unused slot for a changed lineup."
             ),
         )
 
