@@ -13,7 +13,7 @@ from nfl.auth import get_authenticated_client, get_current_user_id
 from nfl.optimizer import optimize_portfolio
 
 TABLE = 'nfl_forward_runs'
-VERSION = '3.2.3'
+VERSION = '3.2.4'
 
 
 def kickoff_from_salary(raw):
@@ -170,5 +170,7 @@ def render_forward_testing(pool, raw, settings, metadata):
             snap = row['snapshot']
             show_portfolios(snap['variants'], 'forward_saved_'+chosen)
             st.download_button('Download complete frozen run (JSON)', json.dumps(row,indent=2), file_name=f'forward_{chosen}.json', mime='application/json', key='forward_download', on_click='ignore')
+            from nfl.forward_scoring import render_forward_scoring
+            render_forward_scoring(row, uid)
         except Exception as exc:
             st.error(f'Could not load saved run: {exc}')
