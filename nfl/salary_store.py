@@ -141,3 +141,27 @@ def load_archived_salary_file(archive_path):
     return supabase.storage.from_(BUCKET).download(
         archive_path
     )
+
+
+def list_week_salary_archives(season, week):
+    """List immutable CSV snapshots for a selected week, newest first."""
+    prefix = f"{ARCHIVE_PREFIX}/{int(season)}/week_{int(week):02d}"
+    bucket = get_supabase_client().storage.from_(BUCKET)
+    def entries(path):
+        offset = 0
+        while True:
+            page = bucket.list(path, {"limit": 100, "offset": offset, "sortBy": {"column": "name", "order": "asc"}})
+            yield from page
+            if len(page) < 100:
+                break
+            offset += len(page)
+    result = []
+    for folder in entries(prefix):
+        slug = folder["name"]
+        if not re.fullmatch(r"[a-z0-9_-]+", slug):
+            continue
+        for item in entries(f"{prefix}/{slug}"):
+            name = item["name"]
+            if re.fullmatch(r"\d{8}T\d{12}Z_[0-9a-f]{16}\.csv", name):
+                result.append((slug, name, f"{prefix}/{slug}/{name}"))
+    return sorted(result, key=lambda row: row[1], reverse=True)

@@ -21,6 +21,8 @@ from nfl.salary_store import (
     load_latest_salary_file,
     save_latest_salary_file,
     archive_salary_file,
+    list_week_salary_archives,
+    load_archived_salary_file,
 )
 
 from nfl.nflverse_loader import (
@@ -354,112 +356,72 @@ with tab_slate:
     st.subheader("DraftKings Player Pool")
     st.markdown('<div class="ll-section-rule"></div>', unsafe_allow_html=True)
 
-    uploaded_file = st.file_uploader(
-        "Upload DraftKings NFL salary CSV",
-        type=["csv"],
-    )
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
 
-    # Save every manually uploaded DK salary file to Supabase so the same
-    # slate is available from another device/session.
-    if uploaded_file is not None:
-        file_bytes = uploaded_file.getvalue()
-        st.session_state["active_nfl_salary_bytes"] = file_bytes
-        st.session_state["active_nfl_salary_name"] = uploaded_file.name
+    slate_names = ["Main", "Early", "Afternoon", "Primetime", "Thursday", "Sunday Night", "Monday Night", "Other"]
+    st.subheader("Saved Slate Selector")
+    st.caption("Switching sheets clears unsaved working lineups. Saved final lineups remain in the vault.")
+    season = st.number_input("Archive season", 2020, 2100, 2026, key="manager_season")
+    week = st.number_input("Archive week", 1, 18, 14, key="manager_week")
+    def activate(raw, name, slate):
+        frame = pd.read_csv(BytesIO(raw))
+        if not {"ID", "Game Info", "Roster Position", "Salary", "Position", "Name", "TeamAbbrev"}.issubset(frame.columns):
+            raise ValueError("Not a valid DraftKings salary CSV.")
+        if frame.empty or not frame["Roster Position"].astype(str).str.contains(r"^(QB|RB|WR|TE|DST)(/FLEX)?$", regex=True).all():
+            raise ValueError("Only Classic salary sheets are supported.")
+        dates = pd.to_datetime(frame["Game Info"].astype(str).str.extract(r"(\d{2}/\d{2}/\d{4})", expand=False), format="%m/%d/%Y", errors="coerce")
+        if dates.isna().any():
+            raise ValueError("Missing or invalid game dates.")
+        identity = (hashlib.sha256(raw).hexdigest(), slate)
+        if st.session_state.get("active_nfl_identity") != identity:
+            for key in list(st.session_state.keys()):
+                if key.startswith(("nfl_single_lineup", "nfl_portfolio", "nfl_exclusions_", "portfolio_", "exposure_", "build_final_", "nfl_final_", "qb_review_", "skill_review_")) or key == "nfl_excluded_players":
+                    del st.session_state[key]
+        st.session_state.update(active_nfl_salary_bytes=raw, active_nfl_salary_name=name,
+                                active_nfl_identity=identity, active_nfl_slate_name=slate,
+                                active_nfl_slate_date=dates.min().date())
 
+    try:
+        archives = list_week_salary_archives(season, week)
+    except Exception as exc:
+        archives = []
+        st.warning(f"Could not list archived sheets: {exc}")
+    if archives:
+        labels = {path: f"{slug.replace('_', ' ').title()} — {name[:8]} {name[9:15]} UTC" for slug, name, path in archives}
+        selected = st.selectbox("Archived salary sheet", list(labels), format_func=labels.get, key="manager_archive_path")
+        if st.button("Load Saved Slate"):
+            try:
+                slug = next(row[0] for row in archives if row[2] == selected)
+                raw = load_archived_salary_file(selected)
+                if hashlib.sha256(raw).hexdigest()[:16] != selected.rsplit("_", 1)[-1][:-4]:
+                    raise ValueError("Archive checksum mismatch.")
+                activate(raw, selected.rsplit("/", 1)[-1], slug.replace("_", " ").title())
+            except Exception as exc:
+                st.error(f"Could not load slate: {exc}")
+    else:
+        st.caption("No archived sheets found for this week.")
+
+    incoming = st.file_uploader("Upload DraftKings NFL salary CSV", type=["csv"])
+    upload_slate = st.selectbox("Uploaded sheet slate type", slate_names, key="manager_upload_slate")
+    if incoming is not None and st.button("Activate and Archive Upload"):
         try:
-            save_latest_salary_file(
-                file_bytes=file_bytes,
-                filename=uploaded_file.name,
-            )
-            st.caption("☁️ DraftKings salary sheet saved for cross-device use.")
+            raw = incoming.getvalue()
+            activate(raw, incoming.name, upload_slate)
+            archive_salary_file(raw, season, week, upload_slate)
+            save_latest_salary_file(raw, incoming.name)
+            st.success("Salary sheet activated and archived.")
         except Exception as exc:
-            st.warning(f"Could not save salary sheet to cloud: {exc}")
-
-    
-    # Historical salary archive
-    if uploaded_file is not None:
-        with st.expander("📦 Historical Salary Archive"):
-            archive_cols = st.columns(3)
-
-            with archive_cols[0]:
-                archive_season = st.number_input(
-                    "NFL Season",
-                    min_value=2020,
-                    max_value=2100,
-                    value=2026,
-                    step=1,
-                    key="archive_salary_season",
-                )
-
-            with archive_cols[1]:
-                archive_week = st.number_input(
-                    "NFL Week",
-                    min_value=1,
-                    max_value=18,
-                    value=13,
-                    step=1,
-                    key="archive_salary_week",
-                )
-
-            with archive_cols[2]:
-                archive_slate = st.selectbox(
-                    "Slate Type",
-                    [
-                        "Main",
-                        "Afternoon",
-                        "Early",
-                        "Thursday",
-                        "Sunday Night",
-                        "Monday Night",
-                        "Other",
-                    ],
-                    key="archive_salary_slate",
-                )
-
-            if st.button(
-                "Archive Salary Sheet",
-                key="archive_nfl_salary_button",
-            ):
-                try:
-                    archive_path = archive_salary_file(
-                        file_bytes=uploaded_file.getvalue(),
-                        season=archive_season,
-                        week=archive_week,
-                        slate_type=archive_slate,
-                    )
-
-                    st.success("Salary sheet archived successfully.")
-                    st.code(archive_path)
-
-                except Exception as exc:
-                    st.error(f"Archive failed: {exc}")
-
-
-    # If this browser/session has no upload, restore the latest cloud-saved file.
-    if uploaded_file is None and "active_nfl_salary_bytes" not in st.session_state:
-        try:
-            saved_bytes, saved_name = load_latest_salary_file()
-            st.session_state["active_nfl_salary_bytes"] = saved_bytes
-            st.session_state["active_nfl_salary_name"] = saved_name
-        except Exception:
-            pass
-
-    # Convert the persisted bytes back into a file-like object expected by
-    # the existing DraftKings loader.
-    if uploaded_file is None and "active_nfl_salary_bytes" in st.session_state:
-        uploaded_file = BytesIO(st.session_state["active_nfl_salary_bytes"])
-        uploaded_file.name = st.session_state.get(
-            "active_nfl_salary_name",
-            "latest_nfl_dk_salaries.csv",
-        )
-        st.info(
-            f"📲 Loaded saved DraftKings salary sheet: "
-            f"{uploaded_file.name}"
-        )
-
-    if uploaded_file is None:
-        st.info("Upload a DraftKings NFL salary CSV to begin.")
+            st.error(f"Upload or archive failed: {exc}")
+    if "active_nfl_identity" not in st.session_state:
+        st.info("Select an archived slate or activate an upload to begin.")
         st.stop()
+    active_slate_name = st.session_state["active_nfl_slate_name"]
+    active_slate_date = st.session_state["active_nfl_slate_date"]
+    uploaded_file = BytesIO(st.session_state["active_nfl_salary_bytes"])
+    uploaded_file.name = st.session_state["active_nfl_salary_name"]
+    st.success(f"Active slate: {active_slate_name} — {active_slate_date}")
+    st.caption(uploaded_file.name)
 
     try:
         players = load_dk_salaries(uploaded_file)
@@ -964,7 +926,7 @@ with tab_build:
         else None
     )
 
-    exclusion_slate_name = "Main"
+    exclusion_slate_name = active_slate_name
 
     exclusion_options = (
         players[
@@ -985,6 +947,9 @@ with tab_build:
         else None
     )
 
+    exclusion_widget_key = (
+        f"nfl_exclusions_widget_{exclusion_state_key}"
+    )
     loaded_state_key = st.session_state.get(
         "nfl_exclusions_loaded_slate"
     )
@@ -1008,20 +973,22 @@ with tab_build:
                 if player_id in saved_excluded_ids
             ]
 
-            st.session_state["nfl_excluded_players"] = saved_labels
+            st.session_state[exclusion_widget_key] = saved_labels
             st.session_state["nfl_exclusions_loaded_slate"] = (
                 exclusion_state_key
             )
+            st.session_state[f"nfl_exclusions_signature_{exclusion_state_key}"] = tuple(sorted(exclusion_labels[label] for label in saved_labels))
 
         except Exception as exc:
             st.warning(
                 f"Could not load saved player exclusions: {exc}"
             )
+            st.stop()
 
     excluded_player_labels = st.multiselect(
         "Exclude Players",
         options=list(exclusion_labels.keys()),
-        key="nfl_excluded_players",
+        key=exclusion_widget_key,
         help=(
             "Selected players will be removed from the optimizer player pool "
             "and cannot appear in single or portfolio lineups. "
@@ -1286,19 +1253,14 @@ with tab_build:
         with save_col1:
             build_final_date = st.date_input(
                 "Slate Date",
+                    value=active_slate_date, disabled=True,
                 key="build_final_date",
             )
 
         with save_col2:
             build_final_slate = st.selectbox(
                 "Slate Name",
-                options=[
-                    "Main",
-                    "Afternoon",
-                    "Primetime",
-                    "Showdown",
-                    "Other",
-                ],
+                    options=[active_slate_name], disabled=True,
                 key="build_final_slate",
             )
 
@@ -1693,19 +1655,14 @@ with tab_build:
             with save_p1:
                 portfolio_final_date = st.date_input(
                     "Slate Date",
+                    value=active_slate_date, disabled=True,
                     key=f"portfolio_final_date_{lineup_number}",
                 )
 
             with save_p2:
                 portfolio_final_slate = st.selectbox(
                     "Slate Name",
-                    options=[
-                        "Main",
-                        "Afternoon",
-                        "Primetime",
-                        "Showdown",
-                        "Other",
-                    ],
+                    options=[active_slate_name], disabled=True,
                     key=f"portfolio_final_slate_{lineup_number}",
                 )
 
@@ -1953,19 +1910,14 @@ with tab_results:
     with final_meta_col1:
         nfl_final_slate_date = st.date_input(
             "Final Lineup Slate Date",
+            value=active_slate_date,
             key="nfl_final_slate_date",
         )
 
     with final_meta_col2:
         nfl_final_slate_name = st.selectbox(
             "Slate Name",
-            options=[
-                "Main",
-                "Afternoon",
-                "Primetime",
-                "Showdown",
-                "Other",
-            ],
+            options=list(dict.fromkeys([active_slate_name]+slate_names+["Showdown"])),
             key="nfl_final_slate_name",
         )
 
@@ -2081,6 +2033,7 @@ with tab_results:
             "💾 Save NFL Final Lineup",
             type="primary",
             key="save_nfl_final_lineup",
+            disabled=(nfl_final_slate_date != active_slate_date or nfl_final_slate_name != active_slate_name),
         ):
             try:
                 saved_record = save_nfl_final_lineup(
@@ -2171,7 +2124,7 @@ with tab_backtesting:
                       require_qb_stack=portfolio_qb_stack, qb_stack_size=int(portfolio_qb_stack_size),
                       require_dst_rb=portfolio_dst_rb, diversify_qb_stacks=portfolio_diversify_qb_stacks,
                       min_stack_partner_gpp_score=float(portfolio_min_stack_partner_gpp_score)),
-        metadata=dict(odds_source=odds_source, odds_refreshed_at=str(odds_refreshed_at),
+        metadata=dict(slate_name=active_slate_name, slate_date=str(active_slate_date), odds_source=odds_source, odds_refreshed_at=str(odds_refreshed_at),
                       excluded_ids=sorted(excluded_player_ids), qb_overrides=qb_overrides,
                       cash_role_approvals=approved),
     )

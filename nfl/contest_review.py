@@ -385,7 +385,7 @@ def render_nfl_contest_review():
             matched_final = None
             match_candidates = []
             contest_slate = st.selectbox(
-                "Contest Slate Name", ["Main", "Afternoon", "Primetime", "Showdown", "Other"],
+                "Contest Slate Name", ["Main", "Early", "Afternoon", "Primetime", "Thursday", "Sunday Night", "Monday Night", "Showdown", "Other"],
                 key=f"contest_slate_{file_index}_{file.name}_{selected_entry}")
             if len(lineup_players) == 9:
                 try:
