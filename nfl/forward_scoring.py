@@ -107,6 +107,8 @@ def render_forward_scoring(row, uid):
                 st.session_state['forward_scored']=(key,evaluate_run(row,standings,players,contest))
         except Exception as exc:
             st.error(f'Forward scoring failed: {exc}')
+    from nfl.full_pool_diagnostics import render_pool_diagnostics
+    render_pool_diagnostics(row, uid, contest, confirmed)
     saved=st.session_state.get('forward_scored')
     if not confirmed or not saved or saved[0]!=key: return
     summary,totals,detail,exposure,accuracy=saved[1]
