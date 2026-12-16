@@ -13,7 +13,7 @@ from nfl.auth import get_authenticated_client, get_current_user_id
 from nfl.optimizer import optimize_portfolio
 
 TABLE = 'nfl_forward_runs'
-VERSION = '3.2.4'
+VERSION = '3.2.8'
 
 
 def kickoff_from_salary(raw):
@@ -39,15 +39,15 @@ def generate(pool, settings):
     if pool['dk_id'].isna().any() or pool['dk_id'].astype(str).duplicated().any():
         raise ValueError('Missing or duplicate DraftKings player IDs.')
     result = []
-    # Production defaults already cap exposure at 60%. Compare on/off factorially.
-    for name, te, capped in [('Control', 1., True), ('TE calibration', .85, True),
-                             ('Uncapped comparison', 1., False), ('TE uncapped', .85, False)]:
+    for name, te, cap in [('Control', 1., 3), ('Conservative exposure', 1., 2),
+                          ('Moderate exposure', 1., 4), ('Uncapped comparison', 1., None),
+                          ('TE calibration', .85, 3), ('TE uncapped', .85, None)]:
         p = pool.copy(deep=True)
         mask = p['position'].eq('TE')
         for col in ('ll_projection', 'cash_projection', 'gpp_projection'):
             p.loc[mask, col] = pd.to_numeric(p.loc[mask, col], errors='raise') * te
-        args = dict(settings, num_lineups=5, use_auto_exposure_tiers=capped,
-                    max_auto_core_players=0, player_exposure_limits={})
+        args = dict(settings, num_lineups=5, use_auto_exposure_tiers=(cap == 3),
+                    max_auto_core_players=0, player_exposure_limits={str(pid): cap for pid in p["dk_id"]} if cap in (2, 4) else {})
         lineups = optimize_portfolio(p, **args)
         ids = [set(x['dk_id'].astype(str)) for x in lineups]
         counts = Counter(k for s in ids for k in s)
@@ -58,11 +58,11 @@ def generate(pool, settings):
         qb_counts = Counter(str(r.dk_id) for x in lineups for r in x[x['position'].eq('QB')].itertuples())
         if any(n > args['max_qb_exposure'] for n in qb_counts.values()):
             raise ValueError(f'{name}: QB exposure violation.')
-        if capped and max(counts.values()) > 3:
+        if cap is not None and max(counts.values()) > cap:
             raise ValueError(f'{name}: exposure violation.')
         if any(not args['min_salary'] <= x['salary'].sum() <= 50000 for x in lineups):
             raise ValueError(f'{name}: salary violation.')
-        result.append(dict(name=name, te_multiplier=te, settings=args,
+        result.append(dict(name=name, te_multiplier=te, player_cap=cap, settings=args,
                            lineups=[records(x) for x in lineups], unique_players=len(counts),
                            max_exposure=max(counts.values())/5))
     return result
@@ -72,7 +72,7 @@ def portfolio_tables(variants):
     summary, rows = [], []
     for v in variants:
         summary.append({'Experiment': v['name'], 'TE multiplier': v['te_multiplier'],
-                        'Auto cap': '60%' if v['settings']['use_auto_exposure_tiers'] else 'Off',
+                        'Player cap': (f"{v['player_cap']*20}%" if v['player_cap'] is not None else 'Off') if 'player_cap' in v else ('60%' if v['settings']['use_auto_exposure_tiers'] else 'Off'),
                         'Lineups': len(v['lineups']), 'Unique players': v['unique_players'],
                         'Max exposure %': 100 * v['max_exposure']})
         for n, lineup in enumerate(v['lineups'], 1):
@@ -104,8 +104,8 @@ def show_portfolios(variants, prefix):
 
 def render_forward_testing(pool, raw, settings, metadata):
     st.subheader('Forward Testing Center')
-    st.caption('Paper only • four five-lineup portfolios • one immutable run per salary-file hash and strategy.')
-    st.caption('Control uses the production 60% cap; uncapped variants remove only the automatic player cap. QB cap stays unchanged. Manual exposure overrides are not used.')
+    st.caption('Paper only • six five-lineup portfolios • one immutable run per salary-file hash and strategy.')
+    st.caption('Control uses the production 60% cap. Research-only 40% and 80% caps use uniform manual limits; uncapped variants remove the player cap. Separate QB cap stays unchanged (40% also limits QBs). Production manual overrides are not used.')
     try:
         kickoff = kickoff_from_salary(raw)
         digest = hashlib.sha256(raw).hexdigest()
@@ -145,7 +145,7 @@ def render_forward_testing(pool, raw, settings, metadata):
     if st.button('Generate and permanently save paper portfolios', disabled=locked or duplicate or not confirmed, key='forward_generate'):
         try:
             started = datetime.now(timezone.utc)
-            with st.spinner('Generating four paper portfolios...'):
+            with st.spinner('Generating six paper portfolios...'):
                 variants = generate(pool, settings)
                 snapshot = dict(version=VERSION, generation_started=started.isoformat(),
                     salary_csv_base64=base64.b64encode(raw).decode('ascii'),
@@ -156,7 +156,7 @@ def render_forward_testing(pool, raw, settings, metadata):
                 saved = client.table(TABLE).insert(dict(user_id=uid,kickoff=kickoff.isoformat(),slate_hash=digest,strategy=settings['strategy'],snapshot=snapshot)).execute().data
                 if not saved:
                     raise RuntimeError('No save confirmation returned.')
-            st.success('Saved all 20 paper lineups.')
+            st.success('Saved all 30 paper lineups.')
             st.rerun()
         except Exception as exc:
             st.error(f'Forward run failed: {exc}')
